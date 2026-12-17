@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OncoAgent SMS — Care Team Dashboard</title>
+<style>
+  :root { --bg:#0f172a; --card:#1e293b; --ink:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; --red:#f87171; --green:#4ade80; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:20px 24px; border-bottom:1px solid #334155; display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; }
+  h1 { margin:0; font-size:22px; } h1 span { color:var(--accent); }
+  .sub { color:var(--muted); font-size:13px; margin-top:4px; }
+  .badge { padding:4px 10px; border-radius:999px; font-size:12px; font-weight:600; }
+  .badge.mock { background:#713f12; color:#fde68a; } .badge.live { background:#14532d; color:#bbf7d0; }
+  main { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:16px; padding:16px 24px; }
+  section { background:var(--card); border:1px solid #334155; border-radius:12px; padding:16px; }
+  h2 { margin:0 0 12px; font-size:16px; }
+  label { display:block; font-size:12px; color:var(--muted); margin:8px 0 2px; }
+  input, select { width:100%; padding:8px; border-radius:8px; border:1px solid #475569; background:#0f172a; color:var(--ink); }
+  button { margin-top:10px; padding:8px 14px; border:0; border-radius:8px; background:var(--accent); color:#082f49; font-weight:700; cursor:pointer; }
+  button.small { padding:5px 10px; font-size:12px; margin:4px 4px 0 0; }
+  button.ghost { background:#334155; color:var(--ink); }
+  .patient { border:1px solid #334155; border-radius:10px; padding:12px; margin-bottom:10px; }
+  .patient b { font-size:15px; } .meta { color:var(--muted); font-size:13px; margin-top:2px; }
+  .timeline { font-size:12px; color:var(--muted); margin-top:8px; max-height:90px; overflow:auto; }
+  .alert { border-left:4px solid var(--red); background:#450a0a; padding:10px 12px; border-radius:8px; margin-bottom:8px; font-size:14px; }
+  .alert.ack { border-left-color:var(--green); background:#052e16; opacity:.75; }
+  .msg { font-size:13px; padding:8px 0; border-bottom:1px solid #334155; }
+  .msg .dir { font-weight:700; } .out { color:var(--accent); } .in { color:var(--green); }
+  .msg .meta { font-size:11px; }
+  .empty { color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>OncoAgent <span>SMS</span></h1>
+    <div class="sub">Cancer care follow-up on any phone · Datour X · AppQuest 2.0 · Synthetic patients only — AI proposes, the doctor decides</div>
+  </div>
+  <div id="mode" class="badge mock">checking mode…</div>
+</header>
+
+<main>
+  <section>
+    <h2>Enrol synthetic patient</h2>
+    <form id="enrol">
+      <label>Name</label><input name="name" required placeholder="Synthetic Patient D (fictional)">
+      <label>Phone</label><input name="phone" required placeholder="+8801XXXXXXXXX">
+      <label>Next appointment</label><input name="nextAppointment" type="date">
+      <label>Medicine schedule</label><input name="medicine" placeholder="Demo medicine, 1 tablet after breakfast">
+      <label>Report status</label><input name="reportStatus" placeholder="Blood report ready">
+      <button type="submit">Enrol + send welcome SMS</button>
+    </form>
+
+    <h2 style="margin-top:24px">Simulate inbound SMS (demo)</h2>
+    <form id="inbound">
+      <label>From (patient phone)</label><input name="from" required placeholder="+8801700000001">
+      <label>Message</label><input name="text" required placeholder="1  (or: জ্বর আছে / STOP / START)">
+      <button type="submit" class="ghost">Deliver reply</button>
+    </form>
+    <p class="empty">Try: send a check-in, then reply <b>1</b> to trigger a red-flag alert. Reply <b>STOP</b> to unsubscribe.</p>
+  </section>
+
+  <section>
+    <h2>Patients</h2>
+    <div id="patients"></div>
+  </section>
+
+  <section>
+    <h2>Alert queue</h2>
+    <div id="alerts"></div>
+    <h2 style="margin-top:24px">Message log</h2>
+    <div id="messages"></div>
+  </section>
+</main>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+async function api(path, opts) {
+  const r = await fetch(path, { headers: {'Content-Type':'application/json'}, ...opts });
+  return r.json();
+}
+
+async function refresh() {
+  const s = await api('/api/state');
+  const mode = $('#mode');
+  mode.textContent = s.mode === 'applink-live' ? 'APPLINK LIVE' : 'MOCK MODE — messages logged, not sent';
+  mode.className = 'badge ' + (s.mode === 'applink-live' ? 'live' : 'mock');
+
+  $('#patients').innerHTML = s.patients.length ? s.patients.map(p => `
+    <div class="patient">
+      <b>${esc(p.name)}</b> ${p.subscribed ? '' : '<span class="badge mock">unsubscribed</span>'}
+      <div class="meta">${esc(p.phone)} · ${esc(p.diagnosis)}</div>
+      <div class="meta">Next appointment: ${esc(p.nextAppointment)} · Medicine: ${esc(p.medicine)}</div>
+      <div class="meta">Report: ${esc(p.reportStatus)}${p.pendingCheckin ? ' · ⏳ check-in pending' : ''}</div>
+      <button class="small" onclick="act('${p.id}','reminder')">Send reminder SMS</button>
+      <button class="small ghost" onclick="act('${p.id}','checkin')">Send symptom check-in</button>
+      <div class="timeline">${p.timeline.map(t => `${esc(t.at.slice(0,16).replace('T',' '))} — ${esc(t.event)}`).join('<br>')}</div>
+    </div>`).join('') : '<p class="empty">No patients yet.</p>';
+
+  $('#alerts').innerHTML = s.alerts.length ? s.alerts.map(a => `
+    <div class="alert ${a.status === 'acknowledged' ? 'ack' : ''}">
+      🚨 <b>${esc(a.symptom)}</b> — ${esc(a.patientName)} (${esc(a.phone)})
+      <div class="meta">${esc(a.at.slice(0,16).replace('T',' '))} · ${esc(a.status)}</div>
+      ${a.status === 'open' ? `<button class="small" onclick="ack('${a.id}')">Acknowledge</button>` : ''}
+    </div>`).join('') : '<p class="empty">No alerts. Red-flag replies will appear here.</p>';
+
+  $('#messages').innerHTML = s.messages.length ? s.messages.map(m => `
+    <div class="msg">
+      <span class="dir ${m.direction}">${m.direction === 'out' ? '→ OUT' : '← IN'}</span>
+      <span class="meta">${esc(m.channel)}/${esc(m.kind)} · ${esc(m.status)} · ${esc(m.provider)} · ${esc(m.at.slice(11,19))}</span><br>
+      ${esc(m.body)}
+      <div class="meta">${m.direction === 'out' ? 'to ' + esc(m.to) : 'from ' + esc(m.from)}</div>
+    </div>`).join('') : '<p class="empty">No messages yet.</p>';
+}
+
+async function act(id, action) {
+  const r = await api(`/api/patients/${id}/${action}`, { method: 'POST', body: '{}' });
+  if (r.error) alert(r.error);
+  refresh();
+}
+async function ack(id) { await api(`/api/alerts/${id}/ack`, { method: 'POST', body: '{}' }); refresh(); }
+
+$('#enrol').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData(e.target).entries());
+  await api('/api/patients', { method: 'POST', body: JSON.stringify(data) });
+  e.target.reset(); refresh();
+});
+$('#inbound').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData(e.target).entries());
+  await api('/api/inbound', { method: 'POST', body: JSON.stringify(data) });
+  refresh();
+});
+
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>
